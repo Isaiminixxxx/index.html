@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RelateSEO | Web Development Agency in Israel - Build Beyond Code</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+        // Firebase Imports
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, setDoc, doc, Timestamp, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // IMPORTANT: Set debug level for logging Firebase activities
+        setLogLevel('debug');
+
+        // Global Variables provided by the Canvas environment
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db = null;
+        let auth = null;
+        let userId = 'anonymous'; // Default until authenticated
+        let isAuthReady = false; // Flag to ensure DB operations wait for Auth
+
+        // --- Firebase Initialization and Authentication ---
+        const initializeFirebase = async () => {
+            if (!firebaseConfig) {
+                console.error("Firebase configuration is missing. Cannot initialize Firestore.");
+                return;
+            }
+
+            const app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+
+            // Authentication logic
+            onAuthStateChanged(auth, async (user) => {
+                if (user) {
+                    userId = user.uid;
+                    console.log("Firebase Auth Ready. User ID:", userId);
+                    document.getElementById('footer-user-id').textContent = userId;
+                } else {
+                    console.log("No user signed in. Attempting anonymous sign-in...");
+                    try {
+                        if (initialAuthToken) {
+                            await signInWithCustomToken(auth, initialAuthToken);
+                        } else {
+                            await signInAnonymously(auth);
+                            // If anonymous sign-in succeeds, onAuthStateChanged will be triggered again
+                            // with the new anonymous user.
+                        }
+                    } catch (error) {
+                        console.error("Authentication failed:", error);
+                        // If auth fails, set ID to anonymous fallback
+                        document.getElementById('footer-user-id').textContent = 'Anonymous - Auth Failed';
+                    }
+                }
+                isAuthReady = true;
+            });
+        };
+
+        // --- Firestore Submission Functions ---
+
+        // Helper function for exponential backoff retry logic
+        const fetchWithRetry = async (fn, maxRetries = 5, delay = 1000) => {
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    return await fn();
+                } catch (error) {
+                    if (i === maxRetries - 1) throw error;
+                    console.warn(`Attempt ${i + 1} failed. Retrying in ${delay / 1000}s...`);
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                    delay *= 2; // Exponential backoff
+                }
+            }
+        };
+
+        const displayMessage = (message, isSuccess = true) => {
+            const container = document.getElementById('message-container');
+            container.innerHTML = `<div class="p-3 text-sm rounded-lg ${isSuccess ? 'bg-green-600 text-white' : 'bg-red-600 text-white'}">${message}</div>`;
+            container.classList.remove('hidden');
+            setTimeout(() => {
+                container.classList.add('hidden');
+            }, 5000);
+        };
+
+        const handleNewsletterSignup = async (event) => {
+            event.preventDefault();
+            const emailInput = document.getElementById('newsletter-email');
+            const email = emailInput.value.trim();
+            if (!email) {
+                displayMessage("Please enter a valid email address.", false);
+                return;
+            }
+
+            if (!db || !isAuthReady) {
+                displayMessage("System initializing. Please wait a moment and try again.", false);
+                return;
+            }
+
+            try {
+                const collectionPath = `/artifacts/${appId}/public/data/newsletter_subscribers`;
+
+                await fetchWithRetry(() => addDoc(collection(db, collectionPath), {
+                    email: email,
+                    source: 'Hero Newsletter Form',
+                    timestamp: Timestamp.now(),
+                    userId: userId,
+                }));
+
+                displayMessage("Thank you for subscribing! Check your inbox soon.", true);
+                emailInput.value = ''; // Clear form
+            } catch (error) {
+                console.error("Error submitting newsletter signup:", error);
+                displayMessage("Subscription failed. Please check the console for details.", false);
+            }
+        };
+
+        const handleContactFormSubmit = async (event) => {
+            event.preventDefault();
+            const form = event.target;
+            const name = form.name.value.trim();
+            const email = form.email.value.trim();
+            const whatsapp = form.whatsapp.value.trim();
+            const budget = form.budget.value;
+            const details = form.details.value.trim();
+
+            if (!name || !email || !details || budget === "default") {
+                displayMessage("Please fill in all required fields (Name, Email, Project Details, and Budget).", false);
+                return;
+            }
+
+            if (!db || !isAuthReady) {
+                displayMessage("System initializing. Please wait a moment and try again.", false);
+                return;
+            }
+
+            try {
+                const collectionPath = `/artifacts/${appId}/public/data/inquiries`;
+
+                await fetchWithRetry(() => addDoc(collection(db, collectionPath), {
+                    name,
+                    email,
+                    whatsapp,
+                    budget,
+                    details,
+                    timestamp: Timestamp.now(),
+                    userId: userId,
+                }));
+
+                displayMessage("Inquiry sent successfully! We will contact you shortly.", true);
+                form.reset();
+            } catch (error) {
+                console.error("Error submitting contact form:", error);
+                displayMessage("Inquiry submission failed. Please try again.", false);
+            }
+        };
+
+        // --- Event Listeners and Setup ---
+        window.onload = () => {
+            initializeFirebase();
+            document.getElementById('newsletter-form').addEventListener('submit', handleNewsletterSignup);
+            document.getElementById('contact-form').addEventListener('submit', handleContactFormSubmit);
+
+            // Smooth Scroll for Navigation
+            document.querySelectorAll('a[href^="#"]').forEach(anchor => {
+                anchor.addEventListener('click', function (e) {
+                    e.preventDefault();
+                    document.querySelector(this.getAttribute('href')).scrollIntoView({
+                        behavior: 'smooth'
+                    });
+                });
+            });
+            
+            // Set initial User ID state in footer
+            document.getElementById('footer-user-id').textContent = 'Authenticating...';
+        };
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        :root {
+            --relate-orange: #FF6B00;
+            --charcoal-dark: #1A1A1A;
+            --light-gray: #B0B0B0;
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--charcoal-dark);
+            color: white;
+            transition: background-color 0.3s, color 0.3s;
+        }
+        .header-sticky {
+            backdrop-filter: blur(10px);
+            background-color: rgba(26, 26, 26, 0.85); /* Semi-transparent dark background */
+        }
+        .text-relate-orange {
+            color: var(--relate-orange);
+        }
+        .bg-relate-orange {
+            background-color: var(--relate-orange);
+        }
+        .btn-primary {
+            @apply px-6 py-3 bg-relate-orange text-white font-bold rounded-xl shadow-lg transition duration-300 hover:bg-opacity-90 transform hover:-translate-y-0.5 focus:outline-none focus:ring-4 focus:ring-relate-orange focus:ring-opacity-50;
+        }
+        .card-dark {
+            @apply bg-gray-800/50 p-8 rounded-2xl border border-gray-700 transition duration-300 hover:border-relate-orange/50 hover:shadow-2xl hover:shadow-relate-orange/10;
+        }
+        /* Style for the step-by-step line */
+        .step-line {
+            height: 100%;
+            width: 2px;
+            background-color: var(--relate-orange);
+            margin-left: 11px; /* Center with the circle */
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Global Message Container -->
+    <div id="message-container" class="fixed top-20 right-5 z-50 hidden"></div>
+
+    <!-- Header / Sticky Navigation -->
+    <header class="header-sticky fixed w-full z-40 top-0 transition duration-300">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex justify-between items-center">
+            <!-- Logo -->
+            <div class="text-2xl font-black tracking-wider">
+                Relate<span class="text-relate-orange">SEO</span>
+            </div>
+            
+            <!-- Navigation Links (Hidden on small screens) -->
+            <nav class="hidden lg:flex space-x-8 text-sm font-medium text-light-gray">
+                <a href="#services" class="hover:text-relate-orange transition">Services</a>
+                <a href="#portfolio" class="hover:text-relate-orange transition">Portfolio</a>
+                <a href="#pricing" class="hover:text-relate-orange transition">Pricing</a>
+                <a href="#strategy" class="hover:text-relate-orange transition">Strategy</a>
+                <a href="#why-us" class="hover:text-relate-orange transition">Why Us</a>
+            </nav>
+
+            <!-- CTA Button -->
+            <a href="#contact" class="btn-primary text-sm hidden sm:block">
+                Start Your Project
+            </a>
+
+            <!-- Mobile Menu Placeholder -->
+            <button class="lg:hidden text-white focus:outline-none">
+                <!-- Hamburger Icon SVG -->
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg>
+            </button>
+        </div>
+    </header>
+
+    <main>
+        <!-- I. Hero Section: The Growth Catalyst -->
+        <section id="home" class="pt-32 pb-24 lg:pt-48 lg:pb-36 bg-gray-900/50 border-b border-gray-800">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid lg:grid-cols-2 gap-12 items-center">
+                <!-- Text Content & Newsletter -->
+                <div class="space-y-8">
+                    <p class="uppercase text-sm font-semibold text-relate-orange tracking-widest">Israel-Based Digital Agency</p>
+                    <h1 class="text-5xl md:text-6xl lg:text-7xl font-extrabold leading-tight">
+                        Build Beyond Code. <span class="text-relate-orange block">Build to Convert.</span>
+                    </h1>
+                    <p class="text-xl text-light-gray max-w-lg">
+                        RelateSEO specializes in **SEO-driven web development**, creating digital platforms that not only look spectacular but also dominate search results and drive real business growth.
+                    </p>
+                    
+                    <!-- Newsletter Subscription Box -->
+                    <div class="card-dark p-6 max-w-md shadow-inner shadow-relate-orange/10">
+                        <p class="font-bold mb-3 text-lg">Unlock Digital Insights: Join 3,500+ Industry Leaders.</p>
+                        <form id="newsletter-form" class="flex flex-col sm:flex-row gap-3">
+                            <input id="newsletter-email" type="email" placeholder="Your professional email" required 
+                                class="flex-grow p-3 rounded-xl bg-gray-900 border border-gray-700 focus:ring-2 focus:ring-relate-orange/50 focus:border-relate-orange/50 text-white placeholder-gray-500">
+                            <button type="submit" class="btn-primary w-full sm:w-auto text-sm">
+                                Subscribe Now
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- Hero Illustration Placeholder (Abstract Digital Growth) -->
+                <div class="hidden lg:flex justify-center items-center">
+                    <!-- Placeholder SVG for Digital Growth/Innovation -->
+                    <svg class="w-full h-auto max-w-lg text-relate-orange/70" viewBox="0 0 400 300" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <rect x="0" y="0" width="400" height="300" fill="url(#grid-pattern)" opacity="0.1" />
+                        <defs>
+                            <pattern id="grid-pattern" patternUnits="userSpaceOnUse" width="20" height="20">
+                                <path d="M 20 0 L 0 0 L 0 20" fill="none" stroke="currentColor" stroke-width="0.5"/>
+                            </pattern>
+                        </defs>
+                        <!-- Abstract Growth Lines -->
+                        <path d="M 50 250 C 150 150, 250 100, 350 50" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 5" />
+                        <circle cx="50" cy="250" r="10" fill="currentColor"/>
+                        <circle cx="350" cy="50" r="10" fill="currentColor"/>
+                        <!-- Node connections -->
+                        <circle cx="150" cy="180" r="6" fill="white"/>
+                        <circle cx="280" cy="120" r="6" fill="white"/>
+                        <path d="M 50 250 L 150 180 M 150 180 L 280 120 M 280 120 L 350 50" stroke="white" stroke-width="2" opacity="0.4" stroke-linecap="round"/>
+                    </svg>
+                </div>
+            </div>
+        </section>
+
+        <!-- II. Services: Our Digital Expertise -->
+        <section id="services" class="py-24 bg-gray-900">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <h2 class="text-4xl md:text-5xl font-extrabold text-center mb-4">Your Vision. Our <span class="text-relate-orange">Toolkit.</span></h2>
+                <p class="text-center text-lg text-light-gray max-w-3xl mx-auto mb-16">
+                    We combine technical mastery with strategic thinking to deliver measurable results for your business.
+                </p>
+
+                <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
+                    <!-- Service 1: Custom Website Development -->
+                    <div class="card-dark">
+                        <span class="text-relate-orange text-4xl mb-4 block">
+                            <!-- Code Icon -->
+                            <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"></path></svg>
+                        </span>
+                        <h3 class="text-2xl font-bold mb-2">Custom Website Development</h3>
+                        <p class="text-light-gray">From concept to launch, we build scalable, high-performance websites tailored to your exact needs using modern frameworks.</p>
+                    </div>
+
+                    <!-- Service 2: SEO-Focused Web Design -->
+                    <div class="card-dark">
+                        <span class="text-relate-orange text-4xl mb-4 block">
+                            <!-- Magnifying Glass + Graph Icon -->
+                            <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 10v4m0 0l-2-2m2 2l2-2"></path></svg>
+                        </span>
+                        <h3 class="text-2xl font-bold mb-2">SEO-Focused Web Design</h3>
+                        <p class="text-light-gray">Websites engineered from the ground up to rank higher, drive organic traffic, and maximize search engine visibility.</p>
+                    </div>
+
+                    <!-- Service 3: UX/UI Design -->
+                    <div class="card-dark">
+                        <span class="text-relate-orange text-4xl mb-4 block">
+                            <!-- Abstract User/Interface Icon -->
+                            <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1v-3.25M7 9h10a2 2 0 012 2v6a2 2 0 01-2 2H7a2 2 0 01-2-2v-6a2 2 0 012-2z"></path></svg>
+                        </span>
+                        <h3 class="text-2xl font-bold mb-2">UX/UI Design</h3>
+                        <p class="text-light-gray">Intuitive, beautiful interfaces that captivate users and guide them seamlessly toward conversion goals.</p>
+                    </div>
+
+                    <!-- Service 4: E-commerce Store Development -->
+                    <div class="card-dark">
+                        <span class="text-relate-orange text-4xl mb-4 block">
+                            <!-- Shopping Cart Icon -->
+                            <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
+                        </span>
+                        <h3 class="text-2xl font-bold mb-2">E-commerce Store Development</h3>
+                        <p class="text-light-gray">Secure, optimized online stores built on Shopify, WooCommerce, or custom solutions that turn browsers into loyal customers.</p>
+                    </div>
+
+                    <!-- Service 5: Ongoing Maintenance & Optimization -->
+                    <div class="card-dark lg:col-span-2 md:col-span-2">
+                        <span class="text-relate-orange text-4xl mb-4 block">
+                            <!-- Gear/Shield Icon -->
+                            <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.942 3.313.823 2.308 2.308a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.942 1.543-.823 3.313-2.308 2.308a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.942-3.313-.823-2.308-2.308a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.942-1.543.823-3.313 2.308-2.308a1.724 1.724 0 002.573-1.066z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                        </span>
+                        <h3 class="text-2xl font-bold mb-2">Ongoing Maintenance & Optimization</h3>
+                        <p class="text-light-gray">Proactive security, continuous performance tuning, and content updates to keep your site compliant, secure, and always performing at peak speed. We handle the long-term success.</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- III. Why Choose Us: The RelateSEO Advantage -->
+        <section id="why-us" class="py-24 bg-gray-800/70 border-y border-gray-700">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <h2 class="text-4xl md:text-5xl font-extrabold text-center mb-4">Where Technical Prowess Meets <span class="text-relate-orange">Creative Design.</span></h2>
+                <p class="text-center text-lg text-light-gray max-w-3xl mx-auto mb-16">
+                    Our commitment to data-driven design and code quality sets us apart from the rest.
+                </p>
+
+                <div class="grid md:grid-cols-2 lg:grid-cols-4 gap-8">
+                    <!-- Strength 1: SEO-Driven Development -->
+                    <div class="card-dark border-b-4 border-relate-orange/70 p-6">
+                        <span class="text-relate-orange text-3xl mb-3 block">
+                            <!-- Lightbulb Icon -->
+                            <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 11l3-2m0 0l3 2m-3-2v4m0 0H7m10 0h-4m-1 8h.01M4 12a8 8 0 0116 0A8 8 0 014 12z"></path></svg>
+                        </span>
+                        <h3 class="text-xl font-bold mb-2">SEO-Driven Development</h3>
+                        <p class="text-light-gray text-sm">Every line of code is written with search engine ranking in mind—it's in our name and process.</p>
+                    </div>
+
+                    <!-- Strength 2: Blazing Fast Performance -->
+                    <div class="card-dark border-b-4 border-relate-orange/70 p-6">
+                        <span class="text-relate-orange text-3xl mb-3 block">
+                            <!-- Speedometer Icon -->
+                            <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                        </span>
+                        <h3 class="text-xl font-bold mb-2">Blazing Fast Performance</h3>
+                        <p class="text-light-gray text-sm">We deliver Core Web Vitals-optimized sites that load instantly and keep users engaged.</p>
+                    </div>
+
+                    <!-- Strength 3: Perfectly Responsive Builds -->
+                    <div class="card-dark border-b-4 border-relate-orange/70 p-6">
+                        <span class="text-relate-orange text-3xl mb-3 block">
+                            <!-- Mobile Icon -->
+                            <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"></path></svg>
+                        </span>
+                        <h3 class="text-xl font-bold mb-2">Perfectly Responsive Builds</h3>
+                        <p class="text-light-gray text-sm">Flawless UX and design integrity guaranteed across every device, from phone to desktop.</p>
+                    </div>
+
+                    <!-- Strength 4: Dedicated Partner Support -->
+                    <div class="card-dark border-b-4 border-relate-orange/70 p-6">
+                        <span class="text-relate-orange text-3xl mb-3 block">
+                            <!-- Headset Icon -->
+                            <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.828 0l-4.243-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.5 14.5L12 18"></path></svg>
+                        </span>
+                        <h3 class="text-xl font-bold mb-2">Dedicated Partner Support</h3>
+                        <p class="text-light-gray text-sm">Direct, accessible communication and long-term partnership from our specialized team in Israel.</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- IV. Strategy / Plan Section: The RelateSEO Flow -->
+        <section id="strategy" class="py-24 bg-gray-900">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <h2 class="text-4xl md:text-5xl font-extrabold text-center mb-4">Our Proven Path to <span class="text-relate-orange">Digital Excellence</span></h2>
+                <p class="text-center text-lg text-light-gray max-w-3xl mx-auto mb-16">
+                    A structured, eight-step workflow ensuring clarity, quality, and measurable outcomes at every stage of the project.
+                </p>
+
+                <div class="max-w-4xl mx-auto space-y-12 relative">
+                    <!-- Vertical Line -->
+                    <div class="absolute inset-0 top-6 bottom-6 hidden md:block">
+                        <div class="step-line"></div>
+                    </div>
+
+                    <!-- Step 1: Discovery -->
+                    <div class="flex items-start md:space-x-8 relative z-10">
+                        <div class="flex-shrink-0 w-6 h-6 rounded-full bg-relate-orange flex items-center justify-center text-sm font-bold border-2 border-white/50 shadow-lg">1</div>
+                        <div class="card-dark flex-1">
+                            <h3 class="text-2xl font-bold mb-2 text-relate-orange">Discovery & Research</h3>
+                            <p class="text-light-gray">Deep dive into your brand, audience, competition, and core business objectives. We define success before writing code.</p>
+                        </div>
+                    </div>
+                    
+                    <!-- Step 2: Planning -->
+                    <div class="flex items-start md:space-x-8 relative z-10 md:pl-24">
+                        <div class="flex-shrink-0 w-6 h-6 rounded-full bg-relate-orange flex items-center justify-center text-sm font-bold border-2 border-white/50 shadow-lg md:hidden">2</div>
+                        <div class="card-dark flex-1">
+                            <h3 class="text-2xl font-bold mb-2 text-relate-orange">Planning & SEO Audit</h3>
+                            <p class="text-light-gray">Mapping out the sitemap, technical requirements, and defining a rigorous SEO strategy that drives high-intent traffic.</p>
+                        </div>
+                        <div class="flex-shrink-0 w-6 h-6 rounded-full bg-relate-orange items-center justify-center text-sm font-bold border-2 border-white/50 shadow-lg hidden md:flex">2</div>
+                    </div>
+
+                    <!-- Step 3: Wireframing -->
+                    <div class="flex items-start md:space-x-8 relative z-10">
+                        <div class="flex-shrink-0 w-6 h-6 rounded-full bg-relate-orange flex items-center justify-center text-sm font-bold border-2 border-white/50 shadow-lg">3</div>
+                        <div class="card-dark flex-1">
+                            <h3 class="text-2xl font-bold mb-2 text-relate-orange">Wireframing & Architecture</h3>
+                            <p class="text-light-gray">Structuring the user flow and content hierarchy for optimal conversion and a frustration-free user experience (UX).</p>
+                        </div>
+                    </div>
+
+                    <!-- Step 4: Design -->
+                    <div class="flex items-start md:space-x-8 relative z-10 md:pl-24">
+                        <div class="flex-shrink-0 w-6 h-6 rounded-full bg-relate-orange flex items-center justify-center text-sm font-bold border-2 border-white/50 shadow-lg md:hidden">4</div>
+                        <div class="card-dark flex-1">
+                            <h3 class="text-2xl font-bold mb-2 text-relate-orange">Design & Prototyping (UI)</h3>
+                            <p class="text-light-gray">Creating the aesthetic, modern look, and interactive prototypes for final sign-off before development begins.</p>
+                        </div>
+                        <div class="flex-shrink-0 w-6 h-6 rounded-full bg-relate-orange items-center justify-center text-sm font-bold border-2 border-white/50 shadow-lg hidden md:flex">4</div>
+                    </div>
+                    
+                    <!-- Step 5: Development -->
+                    <div class="flex items-start md:space-x-8 relative z-10">
+                        <div class="flex-shrink-0 w-6 h-6 rounded-full bg-relate-orange flex items-center justify-center text-sm font-bold border-2 border-white/50 shadow-lg">5</div>
+                        <div class="card-dark flex-1">
+                            <h3 class="text-2xl font-bold mb-2 text-relate-orange">Development & Integration</h3>
+                            <p class="text-light-gray">Building the clean, fast, and responsive platform using the best modern technology stacks.</p>
+                        </div>
+                    </div>
+                    
+                    <!-- Step 6: Testing -->
+                    <div class="flex items-start md:space-x-8 relative z-10 md:pl-24">
+                        <div class="flex-shrink-0 w-6 h-6 rounded-full bg-relate-orange flex items-center justify-center text-sm font-bold border-2 border-white/50 shadow-lg md:hidden">6</div>
+                        <div class="card-dark flex-1">
+                            <h3 class="text-2xl font-bold mb-2 text-relate-orange">Optimization & Testing</h3>
+                            <p class="text-light-gray">Rigorous speed, functionality, and cross-browser testing, followed by deep technical SEO refinement.</p>
+                        </div>
+                        <div class="flex-shrink-0 w-6 h-6 rounded-full bg-relate-orange items-center justify-center text-sm font-bold border-2 border-white/50 shadow-lg hidden md:flex">6</div>
+                    </div>
+
+                    <!-- Step 7: Launching -->
+                    <div class="flex items-start md:space-x-8 relative z-10">
+                        <div class="flex-shrink-0 w-6 h-6 rounded-full bg-relate-orange flex items-center justify-center text-sm font-bold border-2 border-white/50 shadow-lg">7</div>
+                        <div class="card-dark flex-1">
+                            <h3 class="text-2xl font-bold mb-2 text-relate-orange">Launching & Training</h3>
+                            <p class="text-light-gray">Deploying the site flawlessly and providing comprehensive training for your team to manage content effectively.</p>
+                        </div>
+                    </div>
+
+                    <!-- Step 8: Support -->
+                    <div class="flex items-start md:space-x-8 relative z-10 md:pl-24">
+                        <div class="flex-shrink-0 w-6 h-6 rounded-full bg-relate-orange flex items-center justify-center text-sm font-bold border-2 border-white/50 shadow-lg md:hidden">8</div>
+                        <div class="card-dark flex-1">
+                            <h3 class="text-2xl font-bold mb-2 text-relate-orange">Long-Term Support</h3>
+                            <p class="text-light-gray">Post-launch monitoring, performance reporting, and dedicated support to guarantee sustained success.</p>
+                        </div>
+                        <div class="flex-shrink-0 w-6 h-6 rounded-full bg-relate-orange items-center justify-center text-sm font-bold border-2 border-white/50 shadow-lg hidden md:flex">8</div>
+                    </div>
+
+                </div>
+            </div>
+        </section>
+
+
+        <!-- V. Pricing Section: Transparent Growth Packages -->
+        <section id="pricing" class="py-24 bg-gray-900/50 border-y border-gray-800">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <h2 class="text-4xl md:text-5xl font-extrabold text-center mb-4">Clear Investment. <span class="text-relate-orange">Defined Value.</span></h2>
+                <p class="text-center text-lg text-light-gray max-w-3xl mx-auto mb-16">
+                    Our transparent service packages are designed to match your growth stage and project complexity.
+                </p>
+
+                <div class="grid lg:grid-cols-3 gap-8 items-stretch">
+                    
+                    <!-- Package 1: Starter -->
+                    <div class="card-dark flex flex-col justify-between p-8">
+                        <div class="mb-8">
+                            <h3 class="text-3xl font-extrabold mb-2">Starter</h3>
+                            <p class="text-relate-orange font-semibold mb-6">Ideal for Startups & Informational Sites</p>
+                            
+                            <ul class="space-y-3 text-light-gray">
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    5-7 Page Custom Website
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    Basic Custom Design & UI
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    On-Page SEO Fundamentals
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    Timeline (Est.): 4 - 6 Weeks
+                                </li>
+                            </ul>
+                        </div>
+                        <a href="#contact" class="btn-primary text-center">Contact for Quote</a>
+                    </div>
+                    
+                    <!-- Package 2: Business (Featured) -->
+                    <div class="card-dark flex flex-col justify-between p-10 ring-4 ring-relate-orange/70 shadow-2xl shadow-relate-orange/20 transform scale-105">
+                        <div class="mb-8">
+                            <h3 class="text-4xl font-extrabold mb-2">Business</h3>
+                            <p class="text-relate-orange font-semibold mb-6">Best for Growing Businesses & Service Providers</p>
+                            
+                            <ul class="space-y-3 text-white">
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    Full 10+ Page Site + Advanced CMS
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    Advanced Custom Prototyping
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    Full Technical & Content SEO Audit
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    Timeline (Est.): 8 - 12 Weeks
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    6 Months Standard Support
+                                </li>
+                            </ul>
+                        </div>
+                        <a href="#contact" class="btn-primary text-center bg-white text-gray-900 hover:bg-gray-100">Book a Free Consultation</a>
+                    </div>
+
+                    <!-- Package 3: Premium -->
+                    <div class="card-dark flex flex-col justify-between p-8">
+                        <div class="mb-8">
+                            <h3 class="text-3xl font-extrabold mb-2">Premium</h3>
+                            <p class="text-relate-orange font-semibold mb-6">Ideal for Large E-commerce & Web Applications</p>
+                            
+                            <ul class="space-y-3 text-light-gray">
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    Comprehensive Web App / E-commerce
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    Dedicated UX/UI Strategy & Testing
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    Ongoing Keyword Strategy & Monitoring
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-green-400 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                                    Timeline (Est.): 12+ Weeks (Phased)
+                                </li>
+                            </ul>
+                        </div>
+                        <a href="#contact" class="btn-primary text-center">Contact for Quote</a>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- VI. Portfolio Section: Case Studies in Growth -->
+        <section id="portfolio" class="py-24 bg-gray-900">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <h2 class="text-4xl md:text-5xl font-extrabold text-center mb-4">Our Work. <span class="text-relate-orange">Your Future.</span></h2>
+                <p class="text-center text-lg text-light-gray max-w-3xl mx-auto mb-16">
+                    Showcasing measurable results achieved for businesses across various sectors.
+                </p>
+
+                <div class="grid md:grid-cols-2 gap-8">
+                    <!-- Project 1 -->
+                    <div class="card-dark overflow-hidden p-0">
+                        <img src="https://placehold.co/800x500/1F2937/F3F4F6?text=E-Commerce+Redesign" alt="E-commerce Redesign Project Screenshot" class="w-full h-64 object-cover border-b border-gray-700">
+                        <div class="p-6">
+                            <h3 class="text-2xl font-bold mb-2">GlobalTech E-commerce Platform</h3>
+                            <p class="text-light-gray mb-4">Complete replatforming focusing on performance and mobile conversion for an international electronics retailer.</p>
+                            <div class="flex flex-wrap gap-4 text-sm font-medium">
+                                <span class="bg-relate-orange/20 text-relate-orange py-1 px-3 rounded-full">+45% Organic Traffic</span>
+                                <span class="bg-relate-orange/20 text-relate-orange py-1 px-3 rounded-full">-30% Page Load Time</span>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Project 2 -->
+                    <div class="card-dark overflow-hidden p-0">
+                        <img src="https://placehold.co/800x500/1F2937/F3F4F6?text=B2B+Lead+Generation+Site" alt="B2B Lead Generation Site Screenshot" class="w-full h-64 object-cover border-b border-gray-700">
+                        <div class="p-6">
+                            <h3 class="text-2xl font-bold mb-2">B2B SaaS Lead Generation Portal</h3>
+                            <p class="text-light-gray mb-4">Development of a high-security marketing website integrated with CRM for complex lead scoring.</p>
+                            <div class="flex flex-wrap gap-4 text-sm font-medium">
+                                <span class="bg-relate-orange/20 text-relate-orange py-1 px-3 rounded-full">+60% Qualified Leads</span>
+                                <span class="bg-relate-orange/20 text-relate-orange py-1 px-3 rounded-full">100% Core Web Vitals Pass</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="text-center mt-12">
+                    <a href="#contact" class="btn-primary">View All Case Studies</a>
+                </div>
+            </div>
+        </section>
+
+        <!-- VII. Testimonials Section: What Our Clients Say -->
+        <section id="testimonials" class="py-24 bg-gray-800/70 border-y border-gray-700">
+            <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+                <h2 class="text-4xl md:text-5xl font-extrabold text-center mb-16">Trust Built on <span class="text-relate-orange">Results.</span></h2>
+
+                <!-- Testimonial 1 -->
+                <div class="card-dark mb-12">
+                    <p class="text-xl italic text-light-gray mb-6">
+                        "RelateSEO didn't just build us a website; they delivered a powerful organic lead-generation machine. Their expertise in both code and SEO is unmatched. The result? A 50% increase in qualified inbound leads within the first quarter."
+                    </p>
+                    <p class="font-bold text-lg text-white">— David S., <span class="text-relate-orange">CEO of Nexus Logistics</span></p>
+                </div>
+
+                <!-- Testimonial 2 -->
+                <div class="card-dark">
+                    <p class="text-xl italic text-light-gray mb-6">
+                        "Working with an Israeli team meant clear communication and sharp focus on performance. The UX overhaul was flawless and instantly reduced our bounce rate. True masters of web strategy."
+                    </p>
+                    <p class="font-bold text-lg text-white">— Maya K., <span class="text-relate-orange">Marketing Director at FinTech Solutions</span></p>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- VIII. Location & Contact Section -->
+        <section id="contact" class="py-24 bg-gray-900">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <h2 class="text-4xl md:text-5xl font-extrabold text-center mb-4">Ready to Transform Your <span class="text-relate-orange">Digital Presence?</span></h2>
+                <p class="text-center text-lg text-light-gray max-w-3xl mx-auto mb-16">
+                    Connect with our team today to discuss your project—no obligation, just strategy.
+                </p>
+
+                <div class="grid lg:grid-cols-2 gap-12">
+                    <!-- 1. Quick Inquiry Form -->
+                    <div class="card-dark p-8">
+                        <h3 class="text-2xl font-bold mb-6">Quick Inquiry Form</h3>
+                        <form id="contact-form" class="space-y-4">
+                            <div>
+                                <label for="name" class="block text-sm font-medium text-light-gray mb-1">Full Name</label>
+                                <input type="text" id="name" name="name" required class="w-full p-3 rounded-xl bg-gray-800 border border-gray-700 focus:ring-2 focus:ring-relate-orange/50 text-white">
+                            </div>
+                            <div>
+                                <label for="email" class="block text-sm font-medium text-light-gray mb-1">Email Address</label>
+                                <input type="email" id="email" name="email" required class="w-full p-3 rounded-xl bg-gray-800 border border-gray-700 focus:ring-2 focus:ring-relate-orange/50 text-white">
+                            </div>
+                            <div>
+                                <label for="whatsapp" class="block text-sm font-medium text-light-gray mb-1">WhatsApp Contact (Optional)</label>
+                                <input type="text" id="whatsapp" name="whatsapp" class="w-full p-3 rounded-xl bg-gray-800 border border-gray-700 focus:ring-2 focus:ring-relate-orange/50 text-white">
+                            </div>
+                            <div>
+                                <label for="budget" class="block text-sm font-medium text-light-gray mb-1">Project Budget</label>
+                                <select id="budget" name="budget" required class="w-full p-3 rounded-xl bg-gray-800 border border-gray-700 focus:ring-2 focus:ring-relate-orange/50 text-white appearance-none">
+                                    <option value="default">Select Budget Range</option>
+                                    <option value="<5k">Less than $5,000</option>
+                                    <option value="5k-15k">$5,000 - $15,000</option>
+                                    <option value="15k+">$15,000+</option>
+                                    <option value="not-sure">Not Sure Yet</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="details" class="block text-sm font-medium text-light-gray mb-1">Project Details</label>
+                                <textarea id="details" name="details" rows="4" required class="w-full p-3 rounded-xl bg-gray-800 border border-gray-700 focus:ring-2 focus:ring-relate-orange/50 text-white"></textarea>
+                            </div>
+                            <button type="submit" class="btn-primary w-full mt-4">Send Inquiry</button>
+                        </form>
+                    </div>
+
+                    <!-- 2. Location & Details -->
+                    <div class="space-y-8">
+                        <div>
+                            <h3 class="text-2xl font-bold mb-4">Location & Direct Contact</h3>
+                            <p class="text-lg text-light-gray mb-2">Proudly Based in Israel, serving clients globally.</p>
+                            
+                            <ul class="space-y-2 text-white">
+                                <li class="flex items-center">
+                                    <svg class="w-5 h-5 mr-3 text-relate-orange" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8m-2 4v4a2 2 0 01-2 2H7a2 2 0 01-2-2v-4"></path></svg>
+                                    <a href="mailto:hello@relateseo.co" class="hover:text-relate-orange">hello@relateseo.co</a>
+                                </li>
+                                <li class="flex items-center">
+                                    <svg class="w-5 h-5 mr-3 text-relate-orange" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 8h2a2 2 0 012 2v6a2 2 0 01-2 2h-2m-4-4l-4 4-4-4m4-4V3"></path></svg>
+                                    <a href="tel:+972555123456" class="hover:text-relate-orange">+972 5X-XXXXXXX (WhatsApp Preferred)</a>
+                                </li>
+                                <li class="flex items-start">
+                                    <svg class="w-5 h-5 mr-3 text-relate-orange mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.828 0l-4.243-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                                    14 HaMelacha St., Tel Aviv, Israel
+                                </li>
+                            </ul>
+                        </div>
+                        
+                        <!-- Google Map Placeholder -->
+                        <div class="h-64 rounded-xl overflow-hidden shadow-lg border border-gray-700">
+                            <iframe 
+                                src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d13524.38287955531!2d34.77097561829033!3d32.07409249764724!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x151d4b68071869e5%3A0x6b677a29e4b78a9c!2sTel%20Aviv!5e0!3m2!1sen!2sil!4v1678893452134!5m2!1sen!2sil" 
+                                class="w-full h-full" 
+                                style="border:0;" 
+                                allowfullscreen="" 
+                                loading="lazy"
+                                aria-label="Google Map showing our base of operations in Tel Aviv, Israel."
+                            ></iframe>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- IX. Footer -->
+    <footer class="bg-gray-900 border-t border-gray-800 pt-16 pb-8">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="grid grid-cols-2 md:grid-cols-5 gap-8 border-b border-gray-700 pb-10">
+                
+                <!-- Branding -->
+                <div class="col-span-2 md:col-span-1">
+                    <div class="text-3xl font-black tracking-wider mb-2">
+                        Relate<span class="text-relate-orange">SEO</span>
+                    </div>
+                    <p class="text-sm text-light-gray">Digital Expertise. Real Results.</p>
+                </div>
+
+                <!-- Navigation Links -->
+                <div>
+                    <h4 class="text-lg font-bold mb-3 text-white">Quick Links</h4>
+                    <ul class="space-y-2 text-sm text-light-gray">
+                        <li><a href="#services" class="hover:text-relate-orange transition">Services</a></li>
+                        <li><a href="#portfolio" class="hover:text-relate-orange transition">Portfolio</a></li>
+                        <li><a href="#pricing" class="hover:text-relate-orange transition">Pricing</a></li>
+                    </ul>
+                </div>
+                
+                <!-- Strategy & Support -->
+                <div>
+                    <h4 class="text-lg font-bold mb-3 text-white">Strategy</h4>
+                    <ul class="space-y-2 text-sm text-light-gray">
+                        <li><a href="#strategy" class="hover:text-relate-orange transition">Our Workflow</a></li>
+                        <li><a href="#why-us" class="hover:text-relate-orange transition">Why RelateSEO</a></li>
+                        <li><a href="#contact" class="hover:text-relate-orange transition">Start a Project</a></li>
+                    </ul>
+                </div>
+
+                <!-- Legal & Compliance -->
+                <div>
+                    <h4 class="text-lg font-bold mb-3 text-white">Legal</h4>
+                    <ul class="space-y-2 text-sm text-light-gray">
+                        <li><a href="#" class="hover:text-relate-orange transition">Privacy Policy</a></li>
+                        <li><a href="#" class="hover:text-relate-orange transition">Terms of Service</a></li>
+                        <li><a href="#" class="hover:text-relate-orange transition">Cookies Policy</a></li>
+                    </ul>
+                </div>
+
+                <!-- Contact Info -->
+                <div class="col-span-2 md:col-span-1">
+                    <h4 class="text-lg font-bold mb-3 text-white">Contact</h4>
+                    <ul class="space-y-2 text-sm text-light-gray">
+                        <li>hello@relateseo.co</li>
+                        <li>Tel Aviv, Israel</li>
+                        <li class="flex space-x-4 mt-2">
+                            <!-- Social Icons Placeholders -->
+                            <a href="#" class="text-light-gray hover:text-relate-orange transition">
+                                <!-- LinkedIn Icon -->
+                                <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M19 0h-14c-2.761 0-5 2.239-5 5v14c0 2.761 2.239 5 5 5h14c2.762 0 5-2.239 5-5v-14c0-2.761-2.238-5-5-5zm-11 19h-3v-11h3v11zm-1.5-12.268c-.966 0-1.75-.79-1.75-1.764s.784-1.764 1.75-1.764 1.75.79 1.75 1.764-.783 1.764-1.75 1.764zm13.5 12.268h-3v-5.604c0-3.368-4-3.53-4 0v5.604h-3v-11h3v1.765c1.396-2.585 7-2.742 7 2.224v7.011z"/></svg>
+                            </a>
+                            <a href="#" class="text-light-gray hover:text-relate-orange transition">
+                                <!-- X/Twitter Icon -->
+                                <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M24 4.557c-.883.4-1.83.656-2.822.77c1.017-.609 1.797-1.574 2.162-2.721-.951.564-2.005.974-3.127 1.196-.897-.957-2.178-1.555-3.594-1.555-3.484 0-6.315 2.831-6.315 6.315 0 .495.056.98.163 1.442-5.257-.263-9.92-2.775-13.042-6.582-.544.935-.857 2.016-.857 3.165 0 2.184 1.111 4.102 2.802 5.23-.259-.008-.506-.08-.752-.206-.002.026-.002.053-.002.08 0 3.067 2.184 5.627 5.088 6.208-.532.146-1.093.224-1.666.224-.407 0-.804-.038-1.189-.115.808 2.518 3.149 4.34 5.92 4.381-2.172 1.701-4.908 2.715-7.876 2.715-.512 0-1.02-.027-1.517-.089 2.81 1.802 6.155 2.846 9.761 2.846 11.71 0 18.107-9.335 18.107-17.493 0-.266-.006-.529-.017-.79z"/></svg>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+
+            </div>
+
+            <!-- Copyright -->
+            <div class="mt-8 text-center text-sm text-light-gray">
+                &copy; 2025 RelateSEO. All rights reserved. Built with passion in Israel. (User ID: <span class="font-mono text-relate-orange" id="footer-user-id">Loading...</span>)
+            </div>
+            
+            <!-- Removed the local script that caused the ReferenceError and moved the logic to the module script. -->
+        </div>
+    </footer>
+
+</body>
+</html>
